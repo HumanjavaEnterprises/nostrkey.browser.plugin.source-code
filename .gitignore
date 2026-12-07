@@ -1,0 +1,7 @@
+node_modules/
+distros/
+.env
+.DS_Store
+src/*.build.js
+src/**/*.build.js
+src/options.build.css

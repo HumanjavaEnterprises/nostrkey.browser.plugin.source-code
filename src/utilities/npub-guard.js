@@ -1,0 +1,159 @@
+/**
+ * npub-guard.js — lookalike / substituted-npub ("npub poisoning") detection.
+ *
+ * THREAT MODEL. On Nostr the only way a *substituted* npub can fool a human is
+ * truncation collision. bech32's charset — `qpzry9x8gf2tvdw0s3jn54khce6mua7l` —
+ * deliberately omits the confusable glyphs (`1`, `b`, `i`, `o`), so there is no
+ * character-for-character homoglyph attack on the full string. But every UI shows
+ * an npub truncated as `npub1<head>…<tail>`; an attacker can vanity-grind a
+ * DIFFERENT key whose shown head+tail match a key the user trusts, so the two read
+ * as identical at a glance. This module finds exactly those collisions so the UI
+ * can flag them and reveal the full string to disambiguate.
+ *
+ * The window here MUST match what the profile list actually displays
+ * (src/profiles/profiles.js): head 12 (includes the constant `npub1`), tail 8.
+ */
+
+export const NPUB_HEAD = 12; // chars shown at the start, including the `npub1` prefix
+export const NPUB_TAIL = 8;  // chars shown at the end
+
+// A shorter slice: the first and last 4 data characters. Eyes often check only
+// this much, so a key matching here gets a softer warning too. False positives
+// cost one extra tap; the guard never blocks.
+export const NEAR_HEAD = 9; // `npub1` + 4
+export const NEAR_TAIL = 4;
+
+/**
+ * The canonical truncated display for an npub. Single source of truth so every
+ * surface truncates identically (a collision is only meaningful against the form
+ * the user is actually shown).
+ * @param {string} npub
+ * @param {number} [head]
+ * @param {number} [tail]
+ * @returns {string}
+ */
+export function truncateNpub(npub, head = NPUB_HEAD, tail = NPUB_TAIL) {
+  if (typeof npub !== 'string') return '';
+  if (npub.length <= head + tail + 1) return npub;
+  return npub.slice(0, head) + '…' + npub.slice(-tail);
+}
+
+/**
+ * The key an eye actually distinguishes: shown head + shown tail. Two npubs with
+ * the same shownKey render identically once truncated. The NUL separator keeps
+ * `head='ab', tail='c'` from colliding with `head='a', tail='bc'`.
+ * @private
+ */
+function shownKey(npub, head, tail) {
+  return npub.slice(0, head) + '\u0000' + npub.slice(-tail);
+}
+
+/**
+ * Given a candidate npub and a list of known npubs, return the known npubs that
+ * are a DIFFERENT key but render identically once truncated (the poisoning set).
+ * The candidate itself (exact-equal) is never returned — that's a duplicate, a
+ * separate and benign condition.
+ * @param {string} candidate
+ * @param {string[]} known
+ * @param {number} [head]
+ * @param {number} [tail]
+ * @returns {string[]}
+ */
+export function findLookalikes(candidate, known, head = NPUB_HEAD, tail = NPUB_TAIL) {
+  if (typeof candidate !== 'string' || !candidate || !Array.isArray(known)) return [];
+  const ck = shownKey(candidate, head, tail);
+  return known.filter(
+    (n) => typeof n === 'string' && n && n !== candidate && shownKey(n, head, tail) === ck
+  );
+}
+
+/**
+ * Does the candidate collide (in truncated display) with any DIFFERENT known npub?
+ * @returns {boolean}
+ */
+export function hasLookalike(candidate, known, head = NPUB_HEAD, tail = NPUB_TAIL) {
+  return findLookalikes(candidate, known, head, tail).length > 0;
+}
+
+/**
+ * From a set of npubs (e.g. the profile list), return the Set of npubs that
+ * collide in truncated display with at least one OTHER distinct npub. Exact
+ * duplicates (same full string) do NOT count as lookalikes.
+ * @param {string[]} npubs
+ * @param {number} [head]
+ * @param {number} [tail]
+ * @returns {Set<string>}
+ */
+export function collidingNpubs(npubs, head = NPUB_HEAD, tail = NPUB_TAIL) {
+  const byKey = new Map();
+  for (const n of npubs || []) {
+    if (typeof n !== 'string' || !n) continue;
+    const k = shownKey(n, head, tail);
+    let set = byKey.get(k);
+    if (!set) byKey.set(k, (set = new Set()));
+    set.add(n); // Set membership dedupes exact copies, so size>1 ⇒ distinct keys
+  }
+  const out = new Set();
+  for (const set of byKey.values()) {
+    if (set.size > 1) for (const n of set) out.add(n);
+  }
+  return out;
+}
+
+/**
+ * Check a key that is about to be added or to replace another.
+ * `lookalikes`: known npubs that are a different key but read the same once
+ * truncated as shown on screen. `near`: other known npubs whose first and last
+ * 4 data characters match. `changed`: `previous` is set and is a different key. Neither result
+ * stops anything; the caller shows a warning the user may continue past.
+ * @param {string} candidate npub
+ * @param {string[]} known npubs already on this device
+ * @param {{ previous?: string|null }} [opts]
+ * @returns {{ lookalikes: string[], near: string[], changed: boolean, warn: boolean }}
+ */
+export function checkNewKey(candidate, known, { previous = null } = {}) {
+  const lookalikes = findLookalikes(candidate, known);
+  const near = findLookalikes(candidate, known, NEAR_HEAD, NEAR_TAIL)
+    .filter((n) => !lookalikes.includes(n));
+  const changed = typeof previous === 'string' && !!previous
+    && typeof candidate === 'string' && !!candidate && previous !== candidate;
+  return { lookalikes, near, changed, warn: lookalikes.length > 0 || near.length > 0 || changed };
+}
+
+/**
+ * Text for the warning sheet, or null when there is nothing to say. The sheet
+ * is destructive-styled so Cancel holds focus. The copy only describes what is
+ * on this device; it says nothing about keys the user has never seen.
+ * @param {string} candidate npub
+ * @param {{ lookalikes: string[], changed: boolean, warn: boolean }} check
+ * @param {{ previous?: string|null }} [opts]
+ */
+export function newKeyWarning(candidate, check, { previous = null } = {}) {
+  if (!check || !check.warn) return null;
+  const parts = [];
+  let title;
+  if (check.lookalikes.length) {
+    title = 'This key looks like one you already have';
+    parts.push(`Shortened, ${truncateNpub(candidate)} reads the same as an identity on this device, but it is a different key.`);
+    parts.push(`New: ${candidate}`);
+    parts.push(`Existing: ${check.lookalikes[0]}`);
+  } else if (check.near && check.near.length) {
+    title = 'This key starts and ends like one you already have';
+    parts.push(`${truncateNpub(candidate)} shares its first and last characters with an identity on this device, but it is a different key.`);
+    parts.push(`New: ${candidate}`);
+    parts.push(`Existing: ${check.near[0]}`);
+  }
+  if (check.changed) {
+    title = title || 'This signer answered with a different key';
+    parts.push(`This profile was ${truncateNpub(previous)}. Continuing switches it to ${truncateNpub(candidate)} and clears its app grants.`);
+    if (!check.lookalikes.length && !(check.near && check.near.length)) parts.push(`New: ${candidate}`);
+  }
+  parts.push('Compare the full keys before you continue.');
+  return {
+    title,
+    body: parts.join(' '),
+    confirmLabel: 'Continue anyway',
+    cancelLabel: 'Cancel',
+    destructive: true,
+  };
+}

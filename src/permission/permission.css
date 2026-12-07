@@ -1,0 +1,342 @@
+/* ==========================================================================
+   permission.css — signing-approval readout (INSTRUMENT system)
+   Page-specific layout only; all vocabulary comes from /instrument.css.
+   MV3 CSP: external CSS only — no inline styles.
+   ========================================================================== */
+
+body.ins {
+    min-height: 100vh;
+    margin: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+}
+
+/* The approval surface — one rack, live while a decision is pending */
+.perm-shell {
+    width: 100%;
+    max-width: 460px;
+}
+
+/* The rack never outgrows the window: details scroll, the decision stays put */
+#perm-rack { max-height: calc(100vh - 48px); }
+
+.perm-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.perm-scroll > .module + .module { border-top: 1px solid var(--ins-hair); }
+
+.rack > .perm-scroll { border-top: 1px solid var(--ins-hair); }
+
+.perm-footer { flex: 0 0 auto; }
+
+.rack > .perm-footer { border-top: 1px solid var(--ins-hair); }
+
+/* In-page sheet: the frame is the surface, so no page margin or card edge */
+html.perm-in-sheet,
+html.perm-in-sheet body.ins {
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+}
+
+html.perm-in-sheet body.ins {
+    display: block;
+    padding: 0;
+}
+
+html.perm-in-sheet .perm-shell {
+    height: 100%;
+    max-width: none;
+}
+
+html.perm-in-sheet #perm-rack {
+    height: 100%;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+}
+
+/* The sheet is short: its readout comes first, so the section titles give way */
+html.perm-in-sheet .perm-section-title {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    padding: 0;
+    border: 0;
+}
+
+html.perm-in-sheet .origin-row { padding: 8px var(--ins-gap); }
+
+html.perm-in-sheet .perm-scroll > .module:first-child .origin-glyph { width: 28px; height: 28px; }
+
+/* Queue counter in the header, mono readout */
+.perm-queue {
+    font-family: var(--ins-font-mono);
+    font-size: 0.625rem;
+    letter-spacing: 0.08em;
+    color: var(--ins-muted);
+    text-transform: none;
+}
+
+/* Auto-decline countdown: draining bar + mono seconds readout in the header */
+.perm-timebar {
+    height: 3px;
+    width: 100%;
+    background: var(--ins-hair);
+    overflow: hidden;
+}
+.perm-timebar-fill {
+    height: 100%;
+    width: 100%;
+    background: var(--ins-signal);
+    transition: width 0.25s linear;
+}
+.perm-countdown {
+    font-family: var(--ins-font-mono);
+    font-size: 0.625rem;
+    letter-spacing: 0.08em;
+    font-variant-numeric: tabular-nums;
+    color: var(--ins-muted);
+}
+.perm-countdown.is-urgent {
+    color: var(--ins-amber);
+    font-weight: 600;
+}
+.perm-countdown.is-expired {
+    color: var(--ins-red);
+    font-weight: 600;
+}
+.perm-timebar-fill.is-urgent { background: var(--ins-amber); }
+
+@media (prefers-reduced-motion: reduce) {
+    .perm-timebar-fill { transition: none; }
+}
+
+/* --- Origin block: generated glyph tile + origin + trust chip ------------- */
+.origin-row {
+    display: flex;
+    align-items: center;
+    gap: var(--ins-gap);
+    padding: var(--ins-gap);
+}
+
+/* CSP (img-src 'self' data:) forbids fetching remote favicons, so we render
+   a deterministic origin glyph tile instead — honest, offline, unspoofable. */
+.origin-glyph {
+    width: 32px;
+    height: 32px;
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--ins-font-mono);
+    font-size: 0.9375rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    color: var(--ins-text);
+    background: var(--ins-raised);
+    border: 1px solid var(--ins-hair);
+    border-radius: var(--ins-radius);
+    user-select: none;
+}
+
+.origin-glyph--bunker {
+    color: var(--ins-amber);
+    border-color: var(--ins-amber);
+}
+
+.origin-id {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+}
+
+.origin-host {
+    font-family: var(--ins-font-mono);
+    font-size: 0.8125rem;
+    color: var(--ins-text);
+    word-break: break-all;
+}
+
+/* --- Readout params ------------------------------------------------------- */
+.readout-param[hidden] { display: none; }
+
+.perm-params .readout-val { word-break: normal; overflow-wrap: anywhere; }
+
+.perm-params .kind-num { flex: none; white-space: nowrap; }
+
+.perm-params .readout-param { padding-left: var(--ins-gap); padding-right: var(--ins-gap); }
+
+.param-stamp {
+    font-family: var(--ins-font-mono);
+    font-size: 0.6875rem;
+    color: var(--ins-muted);
+}
+
+.param-stamp--warn { color: var(--ins-amber); }
+
+.readout-val--danger { color: var(--ins-red); font-weight: 600; }
+
+/* Warning strips get breathing room inside the module body */
+.perm-warnings {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: var(--ins-gap) var(--ins-gap) 0;
+}
+
+.perm-warnings:empty { display: none; padding: 0; }
+
+/* --- Content preview + raw JSON toggle ------------------------------------ */
+.content-preview {
+    font-family: var(--ins-font-mono);
+    font-size: 0.75rem;
+    line-height: 1.55;
+    color: var(--ins-text);
+    background: var(--ins-base);
+    border: 1px solid var(--ins-hair);
+    border-radius: var(--ins-radius);
+    padding: 10px var(--ins-gap);
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 120px;
+    overflow-y: auto;
+}
+
+.content-preview--empty { color: var(--ins-muted); font-style: italic; }
+
+/* --- What signing would change (kinds 0, 3, 5, 10000, 10002) -------------- */
+.effect-lines {
+    font-size: 0.8125rem;
+    line-height: 1.45;
+    color: var(--ins-text);
+    border-left: 3px solid var(--ins-hair);
+    padding: 2px 0 2px var(--ins-gap);
+    margin-bottom: var(--ins-gap);
+}
+.effect-lines--danger { border-left-color: var(--ins-red); }
+.effect-line { margin: 0 0 4px; }
+.effect-line:last-child { margin-bottom: 0; }
+.effect-understood {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.8125rem;
+    color: var(--ins-text);
+    margin: 6px 0;
+    padding: 0 var(--ins-gap);
+    cursor: pointer;
+}
+.effect-understood[hidden] { display: none; }
+.effect-understood input { width: 18px; height: 18px; margin: 0; }
+
+.raw-json {
+    margin-top: 8px;
+    max-height: 220px;
+    overflow-y: auto;
+}
+
+.raw-json[hidden] { display: none; }
+
+/* --- What Approve does, kept with it -------------------------------------- */
+.perm-decision .readout-param:first-child { border-top: 0; }
+
+.perm-danger { padding: 0 var(--ins-gap); }
+
+.perm-danger:empty { display: none; }
+
+.perm-danger .warn-strip { margin: 0; }
+
+/* --- Decision row --------------------------------------------------------- */
+.perm-actions {
+    display: flex;
+    gap: var(--ins-gap);
+    padding: var(--ins-gap);
+}
+
+.perm-actions .btn { flex: 1; min-height: 42px; }
+
+/* A disabled button can swallow presses, and the hold has to see every one */
+.perm-actions .btn:disabled { pointer-events: none; }
+
+#allow-btn[aria-disabled="true"] {
+    color: var(--ins-muted);
+    background: var(--ins-panel);
+    border-color: var(--ins-hair);
+    cursor: not-allowed;
+}
+
+/* --- Remember patch-point (per-site × per-kind grant) --------------------- */
+.perm-patch {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding: 0 var(--ins-gap) var(--ins-gap);
+}
+
+.patch-point[hidden] { display: none; }
+
+.patch-point:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+}
+
+.patch-point:disabled:hover {
+    border-color: var(--ins-hair);
+    color: var(--ins-muted);
+}
+
+.perm-patch-note {
+    font-size: 0.6875rem;
+    color: var(--ins-muted);
+    text-align: center;
+}
+
+.perm-patch-note--locked { color: var(--ins-amber); }
+
+/* How long to remember: shown only while remember is on */
+.perm-duration {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px;
+}
+.perm-duration[hidden] { display: none; }
+.perm-duration-opt {
+    font: inherit;
+    font-size: 0.6875rem;
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--ins-hair);
+    background: transparent;
+    color: var(--ins-muted);
+    cursor: pointer;
+}
+.perm-duration-opt[aria-checked="true"] {
+    border-color: var(--ins-signal);
+    color: var(--ins-text);
+}
+
+/* Spec link next to the kind channel */
+.kind-spec-link {
+    white-space: nowrap;
+    word-break: normal;
+    display: inline-block;
+    font-family: var(--ins-font-mono);
+    font-size: 0.625rem;
+    color: var(--ins-muted);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+}
+
+.kind-spec-link:hover { color: var(--ins-signal); }
