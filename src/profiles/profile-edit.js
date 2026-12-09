@@ -9,6 +9,8 @@
  * order.
  */
 
+import { countHidden } from '../utilities/hidden-chars.js';
+
 export const EDIT_FIELDS = [
     { key: 'name', label: 'Name', max: 100 },
     { key: 'display_name', label: 'Display name', max: 100 },
@@ -46,6 +48,8 @@ export function validateField(key, value) {
     const f = EDIT_FIELDS.find(x => x.key === key);
     if (!f) return 'Not an editable field.';
     if (typeof value !== 'string') return 'Must be text.';
+    const hidden = countHidden(value);
+    if (hidden) return `Contains ${hidden} hidden character${hidden === 1 ? '' : 's'}. Remove ${hidden === 1 ? 'it' : 'them'} before saving.`;
     const v = value.trim();
     if (v === '') return '';
     if (v.length > f.max) return `Keep it to ${f.max} characters or fewer.`;

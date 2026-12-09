@@ -457,6 +457,7 @@ body {
 .footer-link:hover { color: var(--ins-text); }
 .footer-sep { color: var(--ins-hair); margin: 0 6px; }
 .footer-link--donate { color: var(--ins-signal); }
+.footer-version { color: var(--ins-text); font-family: var(--ins-font-mono); }
 
 /* --------------------------------------------------------------------------
    Home view — security strip (the L0→L3 ladder as a level meter)
@@ -736,6 +737,21 @@ body {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.relay-note {
+    display: block;
+    font-family: var(--ins-font-sans, inherit);
+    font-size: 0.6875rem;
+    color: var(--ins-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.relay-divider {
+    border: 0;
+    border-top: 1px solid var(--ins-hair);
+    margin: var(--ins-gap, 12px) 0;
 }
 
 .empty-note {

@@ -4,7 +4,7 @@ This is the source code of the NostrKey browser extension, published for each
 release. NostrKey holds your Nostr keys and signs for websites (NIP-07) without
 handing your keys to them.
 
-This copy matches **version 1.8.7**, the version in the stores.
+This copy matches **version 1.8.8**, the version in the stores.
 
 - Website: https://nostrkey.com
 - Chrome: https://chromewebstore.google.com/detail/nostrkey/cggakcmbihnpmcddkkfmoglgaocnmaop

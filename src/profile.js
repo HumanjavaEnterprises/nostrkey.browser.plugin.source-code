@@ -2,6 +2,7 @@
  * NostrKey, profile detail tab: view, edit and save the identity's kind 0.
  * Opened as profile.html?pubkey=<hex>, one tab per identity.
  */
+import { countHidden, stripHidden } from './utilities/hidden-chars.js';
 import { api } from './utilities/browser-polyfill';
 import { nip19 } from 'nostr-crypto-utils';
 import { truncateNpub } from './utilities/npub-guard.js';
@@ -68,9 +69,10 @@ async function load() {
     const state = res && typeof res.state === 'string' ? res.state : 'error';
     const content = res && res.content;
     const signer = res && res.signer && typeof res.signer === 'object' ? res.signer : null;
-    loaded = { state, event: (res && res.event) || null, content: content || null, signer, locked };
+    const relays = res && Array.isArray(res.relays) ? res.relays : null;
+    loaded = { state, event: (res && res.event) || null, content: content || null, signer, locked, relays };
     header({ localName: res && res.localName, state, content });
-    renderView(document, buildView({ state, content, checks: null, locked, signer }));
+    renderView(document, buildView({ state, content, checks: null, locked, signer, relays }));
     loadHistory();
     if (state !== 'confirmed') return;
     // The side panel profile view shows the same profile; keep it in step.
@@ -78,7 +80,7 @@ async function load() {
     let checks = {};
     try { checks = await checkAll(content || {}); } catch (_) { checks = {}; }
     if (mine !== run) return;
-    renderView(document, buildView({ state, content, checks, locked, signer }));
+    renderView(document, buildView({ state, content, checks, locked, signer, relays }));
 }
 
 // --- History and restore ---------------------------------------------------
@@ -226,13 +228,23 @@ function buildForm(values) {
             input.value = JSON.stringify(loaded.content[f.key]);
             input.disabled = true;
         } else {
-            input.value = values && typeof values[f.key] === 'string' ? values[f.key] : text;
+            // Hidden characters are left out of the editor, so saving publishes the field without them.
+            input.value = stripHidden(values && typeof values[f.key] === 'string' ? values[f.key] : text);
         }
         const err = document.createElement('p');
         err.className = 'pd-input-error';
         err.id = `pd-err-${f.key}`;
         err.hidden = true;
         input.addEventListener('input', () => {
+            // Pasted text can bring hidden characters with it: take them out and say so.
+            const removed = countHidden(input.value);
+            if (removed) {
+                const at = input.selectionStart; // null for url inputs
+                const head = at === null ? '' : input.value.slice(0, at);
+                input.value = stripHidden(input.value);
+                if (at !== null) { const to = stripHidden(head).length; try { input.setSelectionRange(to, to); } catch (_) { /* not a text input */ } }
+                showStatus(`Removed ${removed} hidden character${removed === 1 ? '' : 's'} from ${f.label}.`);
+            }
             setFieldError(f.key, validateField(f.key, input.value));
             updatePreview(f.key);
             refreshDirty();
@@ -306,7 +318,7 @@ async function save() {
     if (res && res.code === 'stale') {
         // A newer profile exists: show it, keep the user's edits for re-apply.
         loaded = { ...loaded, state: res.state, event: res.event || null, content: res.content || null };
-        renderView(document, buildView({ state: loaded.state, content: loaded.content, checks: null, locked: loaded.locked, signer: loaded.signer }));
+        renderView(document, buildView({ state: loaded.state, content: loaded.content, checks: null, locked: loaded.locked, signer: loaded.signer, relays: loaded.relays }));
         const kept = {};
         for (const [k, v] of Object.entries(changes)) kept[k] = v;
         buildForm(kept);
@@ -327,6 +339,19 @@ function onFormKey(e) {
 document.addEventListener('DOMContentLoaded', () => {
     header();
     $('pd-retry').addEventListener('click', load);
+    $('pd-use-defaults').addEventListener('click', async () => {
+        const btn = $('pd-use-defaults');
+        btn.disabled = true;
+        try {
+            const r = await send({ kind: 'profile.useDefaultRelays', payload: { pubkey } });
+            if (!r || !r.success) showStatus((r && r.error) || "Couldn't add the default relays.");
+        } catch (_) {
+            showStatus("Couldn't add the default relays.");
+        } finally {
+            btn.disabled = false;
+        }
+        load();
+    });
     $('pd-edit').addEventListener('click', () => { if (!editing && loaded.state === 'confirmed') startEdit(); });
     $('pd-create').addEventListener('click', () => { if (!editing && loaded.state === 'none') startEdit(); });
     $('pd-form').addEventListener('submit', (e) => { e.preventDefault(); save(); });

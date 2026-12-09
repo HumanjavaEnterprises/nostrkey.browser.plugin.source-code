@@ -190,6 +190,14 @@ export class RelayConnection {
                 this.eoseCallbacks.delete(subId);
                 eoseHandler();
             }
+        } else if (type === 'CLOSED' && subId) {
+            // NIP-01: ["CLOSED", <sub id>, <message>]: the relay refused or ended the subscription.
+            const closedHandler = this.closedCallbacks?.get(subId);
+            if (closedHandler) {
+                this.closedCallbacks.delete(subId);
+                this.eoseCallbacks.delete(subId);
+                closedHandler(typeof rest[0] === 'string' ? rest[0].slice(0, OK_MESSAGE_MAX) : '');
+            }
         } else if (type === 'OK') {
             // NIP-01: ["OK", <event id>, <true|false>, <message>]
             const settle = this.pendingOks.get(subId);
@@ -199,13 +207,17 @@ export class RelayConnection {
         }
     }
 
-    subscribe(subId, filters, onEvent, onEose = null) {
+    subscribe(subId, filters, onEvent, onEose = null, onClosed = null) {
         if (!this.connected || !this.ws) {
             throw new Error('Not connected');
         }
         this.subscriptions.set(subId, onEvent);
         if (onEose) {
             this.eoseCallbacks.set(subId, onEose);
+        }
+        if (onClosed) {
+            if (!this.closedCallbacks) this.closedCallbacks = new Map();
+            this.closedCallbacks.set(subId, onClosed);
         }
         this.ws.send(JSON.stringify(['REQ', subId, ...filters]));
     }
@@ -216,6 +228,7 @@ export class RelayConnection {
         }
         this.subscriptions.delete(subId);
         this.eoseCallbacks.delete(subId);
+        this.closedCallbacks?.delete(subId);
     }
 
     /**

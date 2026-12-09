@@ -42,6 +42,7 @@ import {
 import QRCode from 'qrcode';
 import { insConfirm, insNotice } from './ins-confirm.js';
 import { renderGrantList } from './utilities/grant-list.js';
+import { relayPool, relayKey, acrossNote } from './utilities/relay-pool.js';
 import { openProfileTab } from './profiles/profile-tabs.js';
 import { readSummary, SUMMARY_KEY } from './profiles/profile-summary.js';
 
@@ -157,8 +158,6 @@ function initElements() {
     elements.viewSections = document.querySelectorAll('.view-section');
     // Relays view
     elements.relayList = $('relay-list');
-    elements.newRelayInput = $('new-relay-input');
-    elements.addRelayBtn = $('add-relay-btn');
     // Permissions view
     elements.permissionsList = $('permissions-list');
     // (Outgoing bunker-server UI now lives on the profile-detail Bunker
@@ -1167,134 +1166,101 @@ async function handlePDSeedImport(index) {
     paintPDSeed(index);
 }
 
-// renderPDRelays(index) — RELAYS feature-object for ONE identity (the profile
-// at state.detailProfileIndex). Ports the full_settings/options.js relays-table
-// + add/remove/read-write logic to operate against `index` instead of the
-// globally-active profile. Shows this identity's relationship to the network:
-// where it publishes (write) and reads (read). Uses the same storage helpers
-// (getRelays/saveRelays) and RECOMMENDED_RELAYS as options.js.
-async function renderPDRelays(index) {
-    const container = $('pd-relays');
+// paintRelays(container, index, { prefix, after }) — the Relays component for ONE
+// identity (owner design 2026-12-03): this identity's relays on top, a divider,
+// then relays available across identities (the user's other identities,
+// NostrKey's own relays, the recommended set) with Add. A relay only this
+// identity has shows Delete (it disappears); one used elsewhere shows Remove (it
+// goes back to the list below). Lists come from relay-pool.js (pure, tested).
+// Used by the profile detail view (#pd-relays) and the side panel Relays tab.
+async function paintRelays(container, index, { prefix, after } = {}) {
     if (container == null) return;
+    const repaint = async () => { await paintRelays(container, index, { prefix, after }); if (after) await after(); };
+    const { mine, across } = relayPool({ profiles: await getProfiles(), index, recommended: RECOMMENDED_RELAYS });
 
-    const relays = await getRelays(index);
-
-    // Recommended relays not already assigned (ports getRecommendedRelays()).
-    const existingUrls = relays.map((r) => {
-        try { return new URL(r.url).href; } catch { return r.url; }
-    });
-    const recommended = RECOMMENDED_RELAYS
-        .map((r) => r.href)
-        .filter((href) => !existingUrls.includes(href));
-
-    const rowsHtml = relays.length > 0
-        ? relays.map((relay, i) => `
-            <div class="relay-row">
-                <span class="relay-url mono ins-truncate" title="${esc(relay.url)}">${esc(relay.url)}</span>
+    const mineHtml = mine.length > 0
+        ? mine.map((r) => `
+            <div class="relay-row" data-relay-key="${esc(r.key)}">
+                <span class="relay-url mono ins-truncate" title="${esc(r.url)}">${esc(r.url)}</span>
                 <div class="relay-flags">
-                    <button type="button" class="button button--sm ${relay.read ? 'button--primary' : 'button--muted'}" aria-pressed="${relay.read ? 'true' : 'false'}" data-pd-relay-prop="read" data-pd-relay-index="${i}" title="Read from this relay">Read</button>
-                    <button type="button" class="button button--sm ${relay.write ? 'button--primary' : 'button--muted'}" aria-pressed="${relay.write ? 'true' : 'false'}" data-pd-relay-prop="write" data-pd-relay-index="${i}" title="Publish to this relay">Write</button>
+                    <button type="button" class="button button--sm ${r.read ? 'button--primary' : 'button--muted'}" aria-pressed="${r.read ? 'true' : 'false'}" data-relay-prop="read" data-relay-at="${r.at}" title="Read from this relay">Read</button>
+                    <button type="button" class="button button--sm ${r.write ? 'button--primary' : 'button--muted'}" aria-pressed="${r.write ? 'true' : 'false'}" data-relay-prop="write" data-relay-at="${r.at}" title="Publish to this relay">Write</button>
                 </div>
-                <button type="button" class="button button--sm button--danger" data-pd-relay-del="${i}" aria-label="Remove ${esc(relay.url)}">Delete</button>
-            </div>
-        `).join('')
-        : '<p class="empty-note">There are no relays assigned to this profile.</p>';
+                ${r.action === 'delete'
+                    ? `<button type="button" class="button button--sm button--danger" data-relay-drop="${r.at}" data-relay-action="delete" aria-label="Delete ${esc(r.url)}" title="Only this identity uses it">Delete</button>`
+                    : `<button type="button" class="button button--sm button--muted" data-relay-drop="${r.at}" data-relay-action="remove" aria-label="Remove ${esc(r.url)} from this identity" title="Other identities or NostrKey use it; it stays in the list below">Remove</button>`}
+            </div>`).join('')
+        : '<p class="empty-note" data-relay-empty>This identity has no relays yet. Add one below, or pick from the relays your other identities and NostrKey use.</p>';
 
-    const recommendedHtml = recommended.length > 0
-        ? `<div class="field">
-                <select id="pd-relay-recommended" class="input" aria-label="Recommended relays">
-                    <option value="" disabled selected>Recommended Relays</option>
-                    ${recommended.map((url) => `<option value="${esc(url)}">${esc(url)}</option>`).join('')}
-                </select>
-            </div>`
-        : '';
+    const acrossHtml = across.length > 0
+        ? across.map((r) => `
+            <div class="relay-row" data-relay-key="${esc(r.key)}">
+                <span class="relay-url mono ins-truncate" title="${esc(r.url)}">${esc(r.url)}<span class="relay-note">${esc(acrossNote(r))}</span></span>
+                <button type="button" class="button button--sm button--primary" data-relay-take="${esc(r.key)}" aria-label="Add ${esc(r.url)} to this identity">Add</button>
+            </div>`).join('')
+        : '<p class="empty-note">No other relays to add.</p>';
 
     container.innerHTML = `
-        <p class="card-lede">Where this identity publishes and reads. Relay suggestions clients can pick up.</p>
-        <div class="relay-rack">${rowsHtml}</div>
-        ${recommendedHtml}
+        <p class="card-lede">Where this identity publishes and reads.</p>
+        <div class="relay-rack" data-relay-list="mine">${mineHtml}</div>
         <div class="flex gap-2 mt-3">
-            <input id="pd-relay-input" type="text" class="input input--mono flex-1" placeholder="wss://..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
-            <button id="pd-relay-add-btn" type="button" class="button button--primary">Add</button>
+            <input type="text" class="input input--mono flex-1" data-relay-input placeholder="wss://..." aria-label="Relay address to add" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
+            <button type="button" class="button button--primary" data-relay-add>Add</button>
         </div>
-        <div id="pd-relay-error" class="field-error" role="alert"></div>
+        <div id="${prefix}-relay-error" class="field-error" role="alert"></div>
+        <hr class="relay-divider" />
+        <p class="card-lede">Relays your other identities and NostrKey use</p>
+        <div class="relay-rack" data-relay-list="across">${acrossHtml}</div>
     `;
 
-    // Read/Write toggles (ports handleRelayCheckboxChange).
-    container.querySelectorAll('[data-pd-relay-prop]').forEach((btn) => {
-        btn.addEventListener('click', async () => {
-            const i = parseInt(btn.dataset.pdRelayIndex, 10);
-            const prop = btn.dataset.pdRelayProp;
-            const current = await getRelays(index);
-            if (!current[i]) return;
-            current[i][prop] = !current[i][prop];
-            await saveRelays(index, current);
-            renderPDRelays(index);
-        });
+    const update = async (fn) => {
+        const current = await getRelays(index);
+        if (fn(current) === false) return;
+        await saveRelays(index, current);
+        await repaint();
+    };
+    container.querySelectorAll('[data-relay-prop]').forEach((btn) => btn.addEventListener('click', () => update((cur) => {
+        const r = cur[parseInt(btn.dataset.relayAt, 10)];
+        if (!r) return false;
+        r[btn.dataset.relayProp] = !r[btn.dataset.relayProp];
+    })));
+    container.querySelectorAll('[data-relay-drop]').forEach((btn) => btn.addEventListener('click', () => update((cur) => {
+        const at = parseInt(btn.dataset.relayDrop, 10);
+        if (!cur[at]) return false;
+        cur.splice(at, 1);
+    })));
+    container.querySelectorAll('[data-relay-take]').forEach((btn) => btn.addEventListener('click', () => update((cur) => {
+        const key = btn.dataset.relayTake;
+        if (cur.some((r) => relayKey(r?.url) === key)) return false;
+        cur.push({ url: key, read: true, write: true });
+    })));
+    const input = container.querySelector('[data-relay-input]');
+    const addTyped = () => update((cur) => {
+        const err = (m) => { showPDRelayError(m, `${prefix}-relay-error`); return false; };
+        const value = (input?.value || '').trim();
+        if (!value) return false;
+        let url;
+        try { url = new URL(value); } catch { return err('Invalid websocket URL'); }
+        if (url.protocol !== 'wss:') return err('Must be a websocket url');
+        const key = relayKey(url.href);
+        if (!key) return err('Invalid websocket URL');
+        if (cur.some((r) => relayKey(r?.url) === key)) return err('URL already exists');
+        cur.push({ url: key, read: true, write: true });
     });
-
-    // Delete a relay (ports handleDeleteRelay).
-    container.querySelectorAll('[data-pd-relay-del]').forEach((btn) => {
-        btn.addEventListener('click', async () => {
-            const i = parseInt(btn.dataset.pdRelayDel, 10);
-            const current = await getRelays(index);
-            current.splice(i, 1);
-            await saveRelays(index, current);
-            renderPDRelays(index);
-        });
-    });
-
-    // Add via the recommended dropdown (ports recommended-relay change handler).
-    const recSelect = container.querySelector('#pd-relay-recommended');
-    if (recSelect) {
-        recSelect.addEventListener('change', (e) => addPDRelay(index, e.target.value));
-    }
-
-    // Add via free-text input (ports handleAddRelay + Enter-to-add).
-    const input = container.querySelector('#pd-relay-input');
-    const addBtn = container.querySelector('#pd-relay-add-btn');
-    if (addBtn) {
-        addBtn.addEventListener('click', () => addPDRelay(index, input ? input.value : ''));
-    }
-    if (input) {
-        input.addEventListener('keyup', (e) => {
-            if (e.key === 'Enter') addPDRelay(index, input.value);
-        });
-    }
+    container.querySelector('[data-relay-add]')?.addEventListener('click', addTyped);
+    input?.addEventListener('keyup', (e) => { if (e.key === 'Enter') addTyped(); });
 }
 
-// addPDRelay(index, candidate) — validate + persist one relay for the profile at
-// `index`. Ports the validation from options.js handleAddRelay: must be a wss://
-// URL, no duplicates. Errors surface inline in #pd-relay-error (auto-clearing,
-// ports setUrlError's 3s timeout). Dedicated helper for renderPDRelays only.
-async function addPDRelay(index, candidate) {
-    const value = (candidate || '').trim();
-    if (!value) return;
-    let url;
-    try {
-        url = new URL(value);
-    } catch {
-        showPDRelayError('Invalid websocket URL');
-        return;
-    }
-    if (url.protocol !== 'wss:') {
-        showPDRelayError('Must be a websocket url');
-        return;
-    }
-    const current = await getRelays(index);
-    if (current.map((v) => v.url).includes(url.href)) {
-        showPDRelayError('URL already exists');
-        return;
-    }
-    current.push({ url: url.href, read: true, write: true });
-    await saveRelays(index, current);
-    renderPDRelays(index);
+// renderPDRelays(index) — the RELAYS feature-object for the identity at
+// state.detailProfileIndex.
+async function renderPDRelays(index) {
+    await paintRelays($('pd-relays'), index, { prefix: 'pd' });
 }
 
 // showPDRelayError — inline, auto-clearing validation message for the relays
 // feature-object (ports setUrlError's transient behavior).
-function showPDRelayError(message) {
-    const errEl = $('pd-relay-error');
+function showPDRelayError(message, id = 'pd-relay-error') {
+    const errEl = $(id);
     if (!errEl) return;
     errEl.textContent = message;
     if (errEl._clearTimer) clearTimeout(errEl._clearTimer);
@@ -2408,43 +2374,26 @@ function switchView(viewName) {
 
 async function loadRelaysView() {
     state.relays = await getRelays(state.profileIndex);
-    renderRelayList();
+    await renderRelayList();
 }
 
-function renderRelayList() {
+// The side panel Relays tab: the same component, for the identity active in the
+// panel, under a header that names it (the tab used to edit an unnamed identity).
+async function renderRelayList() {
     if (!elements.relayList) return;
-    if (state.relays.length === 0) {
-        elements.relayList.innerHTML = '<p class="empty-note">No relays configured.</p>';
-        return;
+    const index = state.profileIndex;
+    const who = $('relays-for');
+    if (who) {
+        const p = await getProfile(index);
+        const pk = p ? profileIdentity(p) : null;
+        const npub = pk ? truncateNpub(npubOfPubkey(pk)) : '';
+        who.textContent = `Relays for ${p?.name || 'this identity'}${npub ? ` (${npub})` : ''}`;
     }
-    elements.relayList.innerHTML = state.relays.map((relay, i) => `
-        <div class="relay-row">
-            <span class="relay-url" title="${esc(relay.url)}">${esc(relay.url)}</span>
-            <button class="button button--sm button--danger relay-delete-btn" data-index="${i}">Delete</button>
-        </div>
-    `).join('');
-    // Bind delete buttons
-    elements.relayList.querySelectorAll('.relay-delete-btn').forEach(btn => {
-        btn.addEventListener('click', async () => {
-            const idx = parseInt(btn.dataset.index, 10);
-            state.relays.splice(idx, 1);
-            await saveRelays(state.profileIndex, state.relays);
-            renderRelayList();
-            await countRelays();
-            showBackupPrompt();
-        });
-    });
-}
-
-async function addSingleRelay() {
-    const url = elements.newRelayInput?.value?.trim();
-    if (!url || !url.startsWith('wss://')) return;
-    state.relays.push({ url, read: true, write: true });
-    await saveRelays(state.profileIndex, state.relays);
-    elements.newRelayInput.value = '';
-    renderRelayList();
-    await countRelays();
-    showBackupPrompt();
+    await paintRelays(elements.relayList, index, { prefix: 'tab', after: async () => {
+        state.relays = await getRelays(index);
+        await countRelays();
+        showBackupPrompt();
+    } });
 }
 
 // --- Backup / Restore ---
@@ -2728,15 +2677,7 @@ function bindEvents() {
         btn.addEventListener('click', () => switchView(btn.dataset.view));
     });
 
-    // Relays view
-    if (elements.addRelayBtn) {
-        elements.addRelayBtn.addEventListener('click', addSingleRelay);
-    }
-    if (elements.newRelayInput) {
-        elements.newRelayInput.addEventListener('keypress', (e) => {
-            if (e.key === 'Enter') addSingleRelay();
-        });
-    }
+    // Relays view: the component binds its own add field (paintRelays).
 
     // (Outgoing bunker-server controls are bound inside renderPDBunker.)
 

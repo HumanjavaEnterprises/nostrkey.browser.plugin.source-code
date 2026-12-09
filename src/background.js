@@ -1,5 +1,6 @@
 import { copySecret } from './utilities/copy-secret.js';
 import { selectRelayUrls } from './utilities/relay-select.js';
+import { NOSTRKEY_RELAYS, DIRECTORY_RELAYS, DIRECTORY_KINDS, relayKey } from './utilities/relay-pool.js';
 import { fetchProfile, fetchLatest, isNewerRelayList, isOwnEvent, pickNewest, parseProfileContent } from './profiles/kind0.js';
 import { describeEffect, effectBlocksGrant, EFFECT_KINDS } from './permission/effect-preview.js';
 import { listStore, LIST_KINDS } from './utilities/list-store.js';
@@ -66,6 +67,7 @@ import {
     isDeviceKeyBlob,
     isCiphertext,
     findProfilesByPubkey,
+    RECOMMENDED_RELAYS,
 } from './utilities/utils';
 import { checkFields } from './profiles/field-checks.js';
 import { forgetProfileTab } from './profiles/profile-tabs.js';
@@ -1277,6 +1279,8 @@ const SENSITIVE_KINDS = new Set([
     'profile.publish',
     // Device-only saved versions, and restoring one (signs and publishes).
     'profile.history', 'profile.restorePreview', 'profile.restore',
+    // Gives an identity with no relays NostrKey's default relays.
+    'profile.useDefaultRelays',
 ]);
 
 function isExtensionSender(sender) {
@@ -2073,6 +2077,9 @@ api.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             return true;
         case 'profile.publish':
             reply(sendResponse, () => publishIdentityProfile(message.payload?.pubkey, message.payload));
+            return true;
+        case 'profile.useDefaultRelays':
+            reply(sendResponse, () => useDefaultRelays(message.payload?.pubkey));
             return true;
         case 'profile.history':
             reply(sendResponse, () => identityHistory(message.payload?.pubkey));
@@ -4056,7 +4063,35 @@ async function fetchIdentityProfile(pubkey) {
     }
     const signer = own.profile?.type === 'bunker' ? await bunkerReady(own.index, own.profile) : { ready: true };
     return { state: result.state, event: result.event, content: result.content,
-        answered: result.answered, asked: result.asked, localName: localNameOf(own.profile), signer };
+        answered: result.answered, refused: result.refused, asked: result.asked, relays: result.relays,
+        localName: localNameOf(own.profile), signer };
+}
+
+/**
+ * profile.useDefaultRelays: an identity with NO relays gets NostrKey's own relays
+ * plus the recommended set, read and write. Refuses when it already has relays
+ * (never edits a list the user made) or when it is not one of the user's.
+ */
+async function useDefaultRelays(pubkey) {
+    const own = await ownIdentity(pubkey);
+    if (!own) return { success: false, code: 'not-mine', error: 'Not one of your identities.' };
+    let added = 0;
+    await updateProfiles((profiles) => {
+        const p = profiles.find(x => (identityOf(x) || '').toLowerCase() === own.pk);
+        if (!p || (Array.isArray(p.relays) && p.relays.length > 0)) return false;
+        const urls = [...NOSTRKEY_RELAYS.map(r => r.url), ...RECOMMENDED_RELAYS.map(u => u.href)];
+        const seen = new Set();
+        p.relays = [];
+        for (const u of urls) {
+            const key = relayKey(u);
+            if (!key || seen.has(key)) continue;
+            seen.add(key);
+            p.relays.push({ url: key, read: true, write: true });
+        }
+        added = p.relays.length;
+        p.updatedAt = Math.floor(Date.now() / 1000);
+    });
+    return added > 0 ? { success: true, added } : { success: false, code: 'has-relays', error: 'This identity already has relays.' };
 }
 
 const PROFILE_SIGNER_MS = 8000;
@@ -4171,6 +4206,7 @@ async function publishIdentityProfileOnce(own, payload) {
     const accepted = results.filter(r => r && r.ok).length;
     if (accepted > 0) {
         saveEvent({ event: signed, metadata: { host: 'NostrKey profile', signed_at: Math.round(Date.now() / 1000) } });
+        copyToDirectories(signed, urls);
         await keepListVersion(signed, { seen: true });
     }
     return {
@@ -4282,6 +4318,23 @@ async function restoreVersion(pubkey, payload = {}) {
     }
 }
 
+/**
+ * Also copy a published profile, follow list or relay list to the public directories, so other
+ * apps can find it. Best effort and in the background: it never changes the result the user sees.
+ */
+function copyToDirectories(signed, alreadySent) {
+    if (!signed || !DIRECTORY_KINDS.has(signed.kind)) return;
+    const sent = new Set((alreadySent || []).map(relayKey));
+    for (const url of DIRECTORY_RELAYS) {
+        if (sent.has(relayKey(url))) continue;
+        const relay = new RelayConnection(url);
+        relay.connect()
+            .then(() => publishToRelays([relay], signed))
+            .catch(() => {})
+            .finally(() => { try { relay.close(); } catch (_) {} });
+    }
+}
+
 async function signAndPublishList(own, unsigned, approved = false) {
     const { pk, index, profile } = own;
     const urls = await selectRelayUrls('write', await get('profiles'), await getProfileIndex(), { pubkey: pk });
@@ -4311,6 +4364,7 @@ async function signAndPublishList(own, unsigned, approved = false) {
     const accepted = results.filter(r => r && r.ok).length;
     if (accepted > 0) {
         saveEvent({ event: signed, metadata: { host: 'NostrKey restore', signed_at: Math.round(Date.now() / 1000) } });
+        copyToDirectories(signed, urls);
         await keepListVersion(signed, { seen: true });
         // The user approved this version with the tick: it becomes the baseline.
         if (approved && SHRINK_KINDS.has(signed.kind)) await listStore().acknowledge(pk, signed.kind, signed.id);

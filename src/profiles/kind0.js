@@ -8,14 +8,20 @@
  *
  * The result `state` is:
  *   - 'confirmed'   a verified kind 0 was found;
- *   - 'none'        every queried relay answered (EOSE) and none had one;
- *   - 'partial'     some relays answered empty but others timed out, closed or
- *                   refused; treated like 'unreachable' (editing locked, Retry);
+ *   - 'none'        every queried relay answered and none had one. A relay that
+ *                   refuses the query (NIP-01 CLOSED) counts as an answer: it
+ *                   shows this profile to no one, so nothing there can be
+ *                   overwritten unseen;
+ *   - 'partial'     some relays answered empty but others timed out or could not
+ *                   be connected; treated like 'unreachable' (editing locked, Retry);
  *   - 'unreachable' no relay answered, so nothing is known and editing must
- *                   stay locked so nothing gets overwritten.
+ *                   stay locked so nothing gets overwritten;
+ *   - 'no-relays'   the identity has no relays to ask (nothing was tried).
+ *
+ * `relays` reports each relay: { url, result: 'answered'|'refused'|'no-answer', reason }.
  *
  * Pure: relays are opened through an injected `openRelay(url)` that returns an
- * object with connect(), subscribe(subId, filters, onEvent, onEose),
+ * object with connect(), subscribe(subId, filters, onEvent, onEose, onClosed),
  * unsubscribe(subId) and close() (RelayConnection in nip46.js).
  */
 import { calculateEventId, verifySignature } from 'nostr-crypto-utils';
@@ -68,13 +74,13 @@ function askRelay(openRelay, url, filters, timeoutMs) {
         let done = false;
         const events = [];
         const subId = `pf-${Math.random().toString(36).slice(2, 10)}`;
-        const finish = (answered) => {
+        const finish = (answered, refused = false, reason = '') => {
             if (done) return;
             done = true;
             clearTimeout(timer);
             try { relay?.unsubscribe(subId); } catch (_) {}
             try { relay?.close(); } catch (_) {}
-            resolve({ url, answered, events });
+            resolve({ url, answered, refused, reason: typeof reason === 'string' ? reason.slice(0, 200) : '', events });
         };
         const timer = setTimeout(() => finish(false), timeoutMs);
         (async () => {
@@ -88,7 +94,8 @@ function askRelay(openRelay, url, filters, timeoutMs) {
                         if (!ev || typeof ev.content !== 'string' || ev.content.length > MAX_CONTENT_BYTES) return;
                         events.push(ev);
                     },
-                    () => finish(true));
+                    () => finish(true),
+                    (reason) => finish(true, true, reason));
             } catch (_) {
                 finish(false);
             }
@@ -98,8 +105,9 @@ function askRelay(openRelay, url, filters, timeoutMs) {
 
 /**
  * @param {{pubkey: string, urls: string[], openRelay: (url: string) => object, timeoutMs?: number}} opts
- * @returns {Promise<{state: 'confirmed'|'none'|'partial'|'unreachable', event: object|null,
- *   content: object|null, relayListEvent: object|null, answered: number, asked: number}>}
+ * @returns {Promise<{state: 'confirmed'|'none'|'partial'|'unreachable'|'no-relays', event: object|null,
+ *   content: object|null, relayListEvent: object|null, answered: number, refused: number, asked: number,
+ *   relays: Array<{url: string, result: 'answered'|'refused'|'no-answer', reason: string}>}>}
  */
 export async function fetchProfile({ pubkey, urls, openRelay, timeoutMs = FETCH_TIMEOUT_MS }) {
     const pk = typeof pubkey === 'string' ? pubkey.toLowerCase() : '';
@@ -122,12 +130,17 @@ export async function fetchProfile({ pubkey, urls, openRelay, timeoutMs = FETCH_
     }
     const event = pickNewest(k0);
     const relayListEvent = pickNewest(k10002);
+    const refused = replies.filter(r => r.refused).length;
+    // At least one relay must really have looked (EOSE): if every relay refused, nothing is known.
+    const looked = answered - refused;
     let state;
-    if (event) state = 'confirmed';
-    else if (list.length > 0 && answered === list.length) state = 'none';
-    else if (answered > 0) state = 'partial';
+    if (list.length === 0) state = 'no-relays';
+    else if (event) state = 'confirmed';
+    else if (answered === list.length && looked > 0) state = 'none';
+    else if (looked > 0) state = 'partial';
     else state = 'unreachable';
-    return { state, event, content: parseProfileContent(event), relayListEvent, answered, asked: list.length };
+    const relays = replies.map(r => ({ url: r.url, result: r.refused ? 'refused' : r.answered ? 'answered' : 'no-answer', reason: r.refused ? r.reason : '' }));
+    return { state, event, content: parseProfileContent(event), relayListEvent, answered, refused, asked: list.length, relays };
 }
 
 /** Should `incoming` replace the stored kind 10002? Only when strictly newer (tie: lower id). */

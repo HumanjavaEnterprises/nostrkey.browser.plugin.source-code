@@ -24,8 +24,11 @@
                 <div class="module-header" id="pd-section-title">Public profile</div>
                 <div class="module-body pd-body">
                     <p class="pd-message" id="pd-message" role="status" aria-live="polite"></p>
+                    <p class="pd-relay-summary help-text" id="pd-relay-summary" hidden></p>
+                    <p class="pd-hidden-note warn-strip warn-strip--amber" id="pd-hidden-note" role="alert" hidden></p>
                     <dl class="pd-fields" id="pd-fields"></dl>
                     <div class="pd-actions">
+                        <button id="pd-use-defaults" class="btn btn--primary btn--sm" type="button" hidden>Use NostrKey's default relays</button>
                         <button id="pd-retry" class="btn btn--sm" type="button" hidden>Retry</button>
                         <button id="pd-create" class="btn btn--primary btn--sm" type="button" disabled hidden>Create your profile</button>
                         <button id="pd-edit" class="btn btn--sm" type="button" disabled aria-describedby="pd-edit-reason">Edit</button>

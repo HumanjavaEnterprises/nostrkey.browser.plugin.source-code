@@ -1,4 +1,5 @@
 import { api } from '../utilities/browser-polyfill';
+import { countHidden, countHiddenDeep, hiddenWarning } from '../utilities/hidden-chars.js';
 import { blossomProblemText, describeKind, describeMethod, durationWords, requestAction, visibleJson, visibleText } from './kind-labels';
 import { checkBlossomAuth, REMEMBER_ORDER } from '../utilities/consent-policy.js';
 import { trackVisibility } from './sheet-visibility.js';
@@ -229,6 +230,7 @@ function render() {
     const claimEl = document.getElementById('origin-claim');
     const bunkerNotice = document.getElementById('bunker-notice');
     const warningsEl = document.getElementById('perm-warnings');
+    let showMarkedContent = false;
     const dangerEl = document.getElementById('perm-danger');
     const queueEl = document.getElementById('perm-queue');
 
@@ -331,6 +333,10 @@ function render() {
         if (claimed) {
             addWarnStrip(warningsEl, 'Remote client — the name it reports is claimed, not verified. Approve only if you just initiated this connection.', 'warn');
         }
+        if (isSigningEvent) {
+            const hidden = state.decodeError || !state.event ? countHidden(state.rawPayload) : countHiddenDeep(state.event);
+            if (hidden) { addWarnStrip(warningsEl, hiddenWarning(hidden), 'warn'); showMarkedContent = true; }
+        }
         if (tsInfo?.suspicious) {
             const mins = Math.round(Math.abs(tsInfo.skewSec) / 60);
             addWarnStrip(warningsEl, `Event timestamp is ${mins} min ${tsInfo.skewSec > 0 ? 'ahead of' : 'behind'} the current time.`, 'warn');
@@ -339,6 +345,10 @@ function render() {
 
     // --- Content preview + raw JSON ----------------------------------------
     renderPreview(isSigningEvent);
+    // The warning says the marks are shown below: on a short sheet (a phone), bring them into view.
+    if (showMarkedContent) {
+        requestAnimationFrame(() => document.getElementById('content-preview')?.scrollIntoView?.({ block: 'nearest' }));
+    }
     const previewTitle = document.getElementById('event-preview-title');
     if (previewTitle) previewTitle.textContent = blossom ? "App's note" : 'Event content';
 

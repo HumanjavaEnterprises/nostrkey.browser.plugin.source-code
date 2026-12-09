@@ -96,7 +96,6 @@
                         </label>
                         <p id="nostr-access-status" class="status-line"></p>
                     </div>
-                    <p id="locked-version" class="version-text"></p>
                 </div>
                 </div>
                 <div id="locked-footer" class="locked-footer">
@@ -105,6 +104,8 @@
                     <a id="footer-terms-link" href="https://nostrkey.com/terms.html" class="footer-link">Ts &amp; Cs</a>
                     <span class="footer-sep">|</span>
                     <a id="footer-donate-link" href="https://nostrkey.com/support.html#donate" class="footer-link footer-link--donate">Donate</a>
+                    <span class="footer-sep">|</span>
+                    <span id="locked-version" class="footer-version"></span>
                 </div>
             </div>
 
@@ -403,13 +404,8 @@
                     <!-- RELAYS VIEW -->
                     <div id="view-relays" class="view-section">
                         <div class="section-card">
-                            <h2 class="section-title">Relays</h2>
-                            <p class="card-lede">Manage relay connections for this profile.</p>
-                            <div id="relay-list" class="relay-rack"></div>
-                            <div class="flex gap-2 mt-3">
-                                <input id="new-relay-input" type="text" class="input input--mono flex-1" placeholder="wss://..." />
-                                <button id="add-relay-btn" class="button button--primary">Add</button>
-                            </div>
+                            <h2 class="section-title" id="relays-for">Relays</h2>
+                            <div id="relay-list"></div>
                         </div>
                     </div>
 

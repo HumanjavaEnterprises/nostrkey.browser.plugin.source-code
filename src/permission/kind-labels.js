@@ -11,6 +11,7 @@
  * Unknown kinds are said LOUDLY: "Unknown kind N — cannot decode, sign with
  * caution" and can never be remembered.
  */
+import { markHidden } from '../utilities/hidden-chars.js';
 import { KINDS, humanPermission } from '../utilities/utils';
 import { REMEMBERABLE_KINDS, parseGrantKey } from '../utilities/consent-policy.js';
 import { BLOSSOM_ACTIONS } from '../utilities/blossom-labels.js';
@@ -208,28 +209,21 @@ export function blossomProblemText(problem, expiresIn) {
     return `This media server request ${rule}, so this asks.`;
 }
 
-// Characters that change text direction without drawing anything.
-const DIRECTION_CONTROLS = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
 // Blank to the eye, beyond what \s covers.
 const BLANK = '\\s\\u115F\\u1160\\u2800\\u3164\\uFFA0';
 const LINE_BREAK = /\r\n?|[\n\u2028\u2029]/;
 const BLANK_LINE = new RegExp(`^[${BLANK}]*$`);
 const BLANK_RUN = new RegExp(`[${BLANK}]{4,}`, 'g');
 
-const markDirectionControls = (text) => text.replace(
-    DIRECTION_CONTROLS,
-    (char) => `[U+${char.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}]`,
-);
-
 /**
- * Event text as it should read on a prompt: every direction control drawn as a
- * mark, and blank runs cut down so nothing sits out of view below them.
+ * Event text as it should read on a prompt: every hidden character (direction
+ * controls, zero-width marks, tag characters, controls) drawn as a mark, and blank runs cut down so nothing sits out of view below them.
  * @param {string} text
  * @returns {string}
  */
 export function visibleText(text) {
     const lines = [];
-    for (const line of markDirectionControls(text).split(LINE_BREAK)) {
+    for (const line of markHidden(text).split(LINE_BREAK)) {
         const blank = BLANK_LINE.test(line);
         if (!(blank && lines.at(-1) === '')) lines.push(blank ? '' : line.replace(BLANK_RUN, '   '));
     }
@@ -243,7 +237,7 @@ export function visibleText(text) {
  */
 export function visibleJson(event) {
     const text = JSON.stringify(event, (_, value) => (typeof value === 'string' ? visibleText(value) : value), 2);
-    return markDirectionControls(text ?? '');
+    return markHidden(text ?? '');
 }
 
 /**

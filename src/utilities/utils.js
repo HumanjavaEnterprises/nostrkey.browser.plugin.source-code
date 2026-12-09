@@ -23,12 +23,13 @@ export { isDeviceKeyBlob, isCiphertext };
 
 const DB_VERSION = 6;
 const storage = api.storage.local;
+// Free relays that take anonymous reads and writes (checked 2026-12-07). relay.nostrkey.com is NostrKey's own.
 export const RECOMMENDED_RELAYS = [
-    new URL('wss://relay.damus.io'),
+    new URL('wss://relay.nostrkey.com'),
     new URL('wss://relay.primal.net'),
-    new URL('wss://relay.snort.social'),
-    new URL('wss://relay.getalby.com/v1'),
     new URL('wss://nos.lol'),
+    new URL('wss://relay.damus.io'),
+    new URL('wss://offchain.pub'),
 ];
 // prettier-ignore
 export const KINDS = [

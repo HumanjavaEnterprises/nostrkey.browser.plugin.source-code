@@ -9,6 +9,8 @@
  * carried by colour or symbol alone.
  */
 
+import { countHidden, markHidden, stripHidden } from '../utilities/hidden-chars.js';
+
 export const FIELDS = [
     { key: 'name', label: 'Name' },
     { key: 'display_name', label: 'Display name' },
@@ -28,7 +30,27 @@ export const MESSAGES = {
     invalid: 'This link does not name an identity.',
     error: "Couldn't load your profile.",
     notMine: 'Not one of your identities. NostrKey only shows profiles for identities you hold.',
+    noRelays: 'This identity has no relays yet, so there is nowhere to look for its profile or publish it.',
 };
+
+/**
+ * One line on what each relay said, e.g. "Asked 3 relays: 2 answered, 1 refused
+ * (blocked: Request rejected)." Empty when nothing was asked.
+ */
+export function relaySummary(relays) {
+    const list = Array.isArray(relays) ? relays : [];
+    if (!list.length) return '';
+    const n = (k) => list.filter(r => r && r.result === k).length;
+    const parts = [];
+    if (n('answered')) parts.push(`${n('answered')} answered`);
+    const refused = list.filter(r => r && r.result === 'refused');
+    if (refused.length) {
+        const why = [...new Set(refused.map(r => (typeof r.reason === 'string' ? r.reason.trim().slice(0, 80) : '')).filter(Boolean))];
+        parts.push(`${refused.length} refused${why.length ? ` (${why.join('; ')})` : ''}`);
+    }
+    if (n('no-answer')) parts.push(`${n('no-answer')} did not answer`);
+    return `Asked ${list.length} relay${list.length === 1 ? '' : 's'}: ${parts.join(', ')}.`;
+}
 
 const IMAGE_FIELDS = ['picture', 'banner'];
 
@@ -37,7 +59,7 @@ const IMAGE_FIELDS = ['picture', 'banner'];
  * once the profile is confirmed, else the npub. The npub is the secondary line.
  */
 export function headerText({ localName = '', state = '', content = null, npub = '' } = {}) {
-    const clean = (v) => (typeof v === 'string' ? v.trim().slice(0, 80) : '');
+    const clean = (v) => (typeof v === 'string' ? stripHidden(v).trim().slice(0, 80) : '');
     let title = clean(localName);
     if (!title && state === 'confirmed' && content && typeof content === 'object') {
         title = clean(content.name) || clean(content.display_name);
@@ -70,35 +92,42 @@ export function fieldStatus(check, { checking = false } = {}) {
     }
 }
 
-function displayValue(v) {
+function rawValue(v) {
     if (v === undefined || v === null) return '';
     return typeof v === 'string' ? v : JSON.stringify(v);
 }
 
 /**
  * @param {object} o
- * @param {'loading'|'confirmed'|'none'|'partial'|'unreachable'|'invalid'|'error'} o.state
+ * @param {'loading'|'confirmed'|'none'|'partial'|'unreachable'|'no-relays'|'invalid'|'error'} o.state
+ * @param {Array} [o.relays]       per-relay results from the fetch (for the summary line)
  * @param {object|null} [o.content]  parsed kind 0 content
  * @param {object|null} [o.checks]   checkFields result, null while checking
  * @param {boolean} [o.locked]       extension locked
  * @param {{ready: boolean, reason?: string}|null} [o.signer] remote signer reachability
  */
-export function buildView({ state, content = null, checks = null, locked = false, signer = null }) {
+export function buildView({ state, content = null, checks = null, locked = false, signer = null, relays = null }) {
     // Editing needs an unlocked NostrKey and, for a bunker identity, a reachable signer.
     const blocked = locked ? 'Unlock NostrKey to edit.' : (signer && signer.ready === false ? (signer.reason || "Couldn't reach your remote signer.") : '');
     const v = {
         state, message: '', showFields: false, fields: [], showRetry: false,
         showCreate: false, createDisabled: true, editDisabled: true, editReason: '',
         lockedNote: locked ? MESSAGES.locked : '',
+        showUseDefaults: false, hiddenNote: '', relaySummary: state === 'loading' ? '' : relaySummary(relays),
     };
     switch (state) {
         case 'confirmed': {
             v.showFields = true;
             const c = content && typeof content === 'object' ? content : {};
+            let hiddenTotal = 0;
             const keys = [...FIELDS.map(f => f.key), ...Object.keys(c).filter(k => !FIELDS.some(f => f.key === k))];
             for (const key of keys) {
                 const known = FIELDS.find(f => f.key === key);
-                const value = displayValue(c[key]);
+                const raw = rawValue(c[key]);
+                const hidden = countHidden(raw) + countHidden(key);
+                hiddenTotal += hidden;
+                // Hidden characters are drawn as marks, so the profile reads as it really is.
+                const value = markHidden(raw);
                 if (!known && value === '') continue;
                 const status = value === ''
                     ? { mark: '–', tone: 'empty', text: 'Not set' }
@@ -106,7 +135,11 @@ export function buildView({ state, content = null, checks = null, locked = false
                 const check = checks ? checks[key] : null;
                 // Only an image that already passed its check is shown as a preview.
                 const preview = IMAGE_FIELDS.includes(key) && check && check.status === 'verified' ? previewUrl(value) : '';
-                v.fields.push({ key, label: known ? known.label : key, value, preview, ...status });
+                v.fields.push({ key, label: known ? known.label : markHidden(key), value, preview, hidden, ...status });
+            }
+            if (hiddenTotal) {
+                v.hiddenNote = `This profile contains ${hiddenTotal} hidden character${hiddenTotal === 1 ? '' : 's'}, shown as marks in [brackets]. `
+                    + 'Edit and save to publish it without them.';
             }
             v.editDisabled = !!blocked;
             v.editReason = blocked;
@@ -125,6 +158,12 @@ export function buildView({ state, content = null, checks = null, locked = false
             v.showRetry = true;
             v.fields = FIELDS.map(f => ({ key: f.key, label: f.label, value: '', mark: '?', tone: 'pending', text: 'Unknown' }));
             v.editReason = 'Editing is locked until your relays answer.';
+            break;
+        case 'no-relays':
+            v.message = MESSAGES.noRelays;
+            v.showUseDefaults = !locked;
+            v.showRetry = true;
+            v.editReason = 'Add relays to this identity first.';
             break;
         case 'loading':
             v.message = MESSAGES.loading;
@@ -159,6 +198,12 @@ export function renderView(doc, view) {
     lockedNote.textContent = view.lockedNote;
     lockedNote.hidden = !view.lockedNote;
     $('pd-retry').hidden = !view.showRetry;
+    const useDefaults = $('pd-use-defaults');
+    if (useDefaults) useDefaults.hidden = !view.showUseDefaults;
+    const hiddenNote = $('pd-hidden-note');
+    if (hiddenNote) { hiddenNote.textContent = view.hiddenNote || ''; hiddenNote.hidden = !view.hiddenNote; }
+    const summary = $('pd-relay-summary');
+    if (summary) { summary.textContent = view.relaySummary || ''; summary.hidden = !view.relaySummary; }
     const create = $('pd-create');
     create.hidden = !view.showCreate;
     create.disabled = view.createDisabled;

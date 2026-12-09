@@ -26,6 +26,7 @@
  */
 import { nip19 } from 'nostr-crypto-utils';
 import { truncateNpub } from '../utilities/npub-guard.js';
+import { stripHidden } from '../utilities/hidden-chars.js';
 
 export const EFFECT_KINDS = Object.freeze(new Set([0, 3, 5, 10000, 10002]));
 
@@ -36,10 +37,10 @@ const MAX_NAMED = 3;
 const MAX_LABEL = 40;
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-// Bidi overrides, zero-width marks and C0/C1 controls could reorder or hide text on the sheet.
-const UNSAFE_CHARS = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
-/** Text from the event, made safe to show: unsafe characters removed, length capped. */
-export const clean = (s) => String(s).replace(UNSAFE_CHARS, '').trim();
+// Line breaks and tabs would break a one-line label; hidden characters could reorder or hide text on the sheet.
+const BREAKS = /[\t\n\r\u2028\u2029]/g;
+/** Text from the event, made safe to show: hidden characters removed (the full text marks them). */
+export const clean = (s) => stripHidden(String(s).replace(BREAKS, '')).trim();
 const clip = (raw) => {
     const s = clean(raw);
     return s.length > MAX_LABEL ? `${s.slice(0, MAX_LABEL - 1)}…` : s;
